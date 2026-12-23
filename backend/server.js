@@ -3,7 +3,7 @@ const cors     = require("cors");
 require("dotenv").config();
 
 const connectDB = require("./config/db");
-connectDB();
+
 
 const app = express();
 
@@ -46,6 +46,18 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 5001;
-app.listen(PORT, () => {
-  console.log(`🚀 Traveloop backend running on http://localhost:${PORT}`);
-});
+
+const startServer = async () => {
+  try {
+    await connectDB();
+
+    app.listen(PORT, () => {
+      console.log(`Traveloop backend running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("Server startup failed:", error.message);
+    process.exit(1);
+  }
+};
+
+startServer();
