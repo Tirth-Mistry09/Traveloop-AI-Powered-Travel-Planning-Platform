@@ -1,54 +1,85 @@
-const db = require("../config/db");
+const User     = require("../models/User");
+const Trip     = require("../models/Trip");
+const Stop     = require("../models/Stop");
+const Activity = require("../models/Activity");
 
 const getStats = async (req, res) => {
   try {
-    const [[{ total_users }]]  = await db.query("SELECT COUNT(*) AS total_users FROM users");
-    const [[{ total_trips }]]  = await db.query("SELECT COUNT(*) AS total_trips FROM trips");
-    const [[{ total_stops }]]  = await db.query("SELECT COUNT(*) AS total_stops FROM stops");
-    const [[{ total_activities }]] = await db.query("SELECT COUNT(*) AS total_activities FROM activities");
+    // Basic counts
+    const total_users      = await User.countDocuments();
+    const total_trips      = await Trip.countDocuments();
+    const total_stops      = await Stop.countDocuments();
+    const total_activities = await Activity.countDocuments();
 
-    const [topCities] = await db.query(
-      `SELECT city, country, COUNT(*) AS visit_count
-       FROM stops
-       GROUP BY city, country
-       ORDER BY visit_count DESC
-       LIMIT 8`
-    );
+    // Top cities
+    const topCities = await Stop.aggregate([
+      { $group: { _id: { city: "$city", country: "$country" }, visit_count: { $sum: 1 } } },
+      { $sort: { visit_count: -1 } },
+      { $limit: 8 },
+      { $project: { _id: 0, city: "$_id.city", country: "$_id.country", visit_count: 1 } },
+    ]);
 
-    const [recentTrips] = await db.query(
-      `SELECT t.id, t.name, t.status, t.created_at, u.name AS user_name, u.email
-       FROM trips t
-       JOIN users u ON u.id = t.user_id
-       ORDER BY t.created_at DESC
-       LIMIT 5`
-    );
+    // Recent 5 trips with user info
+    const recentTripsRaw = await Trip.find()
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .populate("user_id", "name email")
+      .lean();
 
-    const [budgetStats] = await db.query(
-      `SELECT
-         COALESCE(SUM(a.cost), 0)   AS total_revenue,
-         COALESCE(AVG(a.cost), 0)   AS avg_activity_cost
-       FROM activities a`
-    );
+    const recentTrips = recentTripsRaw.map((t) => ({
+      id:        t._id,
+      name:      t.name,
+      status:    t.status,
+      createdAt: t.createdAt,
+      user_name: t.user_id?.name  || "Unknown",
+      email:     t.user_id?.email || "Unknown",
+    }));
 
-    const [tripsPerMonth] = await db.query(
-      `SELECT
-         DATE_FORMAT(created_at, '%b %Y') AS month,
-         COUNT(*)                         AS count
-       FROM trips
-       GROUP BY DATE_FORMAT(created_at, '%b %Y')
-       ORDER BY MIN(created_at) DESC
-       LIMIT 6`
-    );
+    // Budget stats from activities
+    const budgetAgg = await Activity.aggregate([
+      {
+        $group: {
+          _id:              null,
+          total_revenue:    { $sum: "$cost" },
+          avg_activity_cost:{ $avg: "$cost" },
+        },
+      },
+    ]);
+
+    const budget_stats = budgetAgg.length > 0
+      ? { total_revenue: budgetAgg[0].total_revenue, avg_activity_cost: budgetAgg[0].avg_activity_cost }
+      : { total_revenue: 0, avg_activity_cost: 0 };
+
+    // Trips per month (last 6 months)
+    const tripsPerMonthRaw = await Trip.aggregate([
+      {
+        $group: {
+          _id:   { year: { $year: "$createdAt" }, month: { $month: "$createdAt" } },
+          count: { $sum: 1 },
+          minDate: { $min: "$createdAt" },
+        },
+      },
+      { $sort: { minDate: -1 } },
+      { $limit: 6 },
+    ]);
+
+    const monthNames = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    const trips_per_month = tripsPerMonthRaw
+      .map((r) => ({
+        month: `${monthNames[r._id.month - 1]} ${r._id.year}`,
+        count: r.count,
+      }))
+      .reverse();
 
     return res.status(200).json({
       total_users,
       total_trips,
       total_stops,
       total_activities,
-      top_cities:     topCities,
-      recent_trips:   recentTrips,
-      budget_stats:   budgetStats[0],
-      trips_per_month: tripsPerMonth.reverse(),
+      top_cities:      topCities,
+      recent_trips:    recentTrips,
+      budget_stats,
+      trips_per_month,
     });
   } catch (err) {
     console.error("Admin stats error:", err);

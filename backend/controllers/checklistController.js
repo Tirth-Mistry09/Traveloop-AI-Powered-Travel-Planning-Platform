@@ -1,4 +1,4 @@
-const db = require("../config/db");
+const Checklist = require("../models/Checklist");
 
 const addItem = async (req, res) => {
   const { trip_id, item, category } = req.body;
@@ -8,14 +8,13 @@ const addItem = async (req, res) => {
   }
 
   try {
-    const [result] = await db.query(
-      "INSERT INTO checklist (trip_id, item, category) VALUES (?, ?, ?)",
-      [trip_id, item, category || "miscellaneous"]
-    );
+    const newItem = await Checklist.create({
+      trip_id,
+      item,
+      category: category || "miscellaneous",
+    });
 
-    const [row] = await db.query("SELECT * FROM checklist WHERE id = ?", [result.insertId]);
-
-    return res.status(201).json({ message: "Item added.", item: row[0] });
+    return res.status(201).json({ message: "Item added.", item: newItem });
   } catch (err) {
     console.error("Add checklist error:", err);
     return res.status(500).json({ message: "Server error." });
@@ -26,10 +25,9 @@ const getChecklist = async (req, res) => {
   const { tripId } = req.params;
 
   try {
-    const [items] = await db.query(
-      "SELECT * FROM checklist WHERE trip_id = ? ORDER BY category, created_at",
-      [tripId]
-    );
+    const items = await Checklist.find({ trip_id: tripId })
+      .sort({ category: 1, createdAt: 1 })
+      .lean();
 
     return res.status(200).json({ checklist: items });
   } catch (err) {
@@ -43,14 +41,13 @@ const updateItem = async (req, res) => {
   const { is_packed, item, category } = req.body;
 
   try {
-    await db.query(
-      "UPDATE checklist SET is_packed = ?, item = ?, category = ? WHERE id = ?",
-      [is_packed, item, category, id]
-    );
+    const updated = await Checklist.findByIdAndUpdate(
+      id,
+      { is_packed, item, category },
+      { new: true, runValidators: true }
+    ).lean();
 
-    const [updated] = await db.query("SELECT * FROM checklist WHERE id = ?", [id]);
-
-    return res.status(200).json({ message: "Item updated.", item: updated[0] });
+    return res.status(200).json({ message: "Item updated.", item: updated });
   } catch (err) {
     console.error("Update checklist error:", err);
     return res.status(500).json({ message: "Server error." });
@@ -61,7 +58,7 @@ const deleteItem = async (req, res) => {
   const { id } = req.params;
 
   try {
-    await db.query("DELETE FROM checklist WHERE id = ?", [id]);
+    await Checklist.findByIdAndDelete(id);
     return res.status(200).json({ message: "Item deleted." });
   } catch (err) {
     console.error("Delete checklist error:", err);

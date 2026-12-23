@@ -14,22 +14,38 @@ const planTrip = async (req, res) => {
     return res.status(200).json(getFallbackPlan(destination, days, budget, interests, travel_style));
   }
 
+  const totalActivities   = parseInt(days) * 5;
+  const totalBudgetNum    = budget ? parseInt(budget) : parseInt(days) * 2500;
+  const dailyBudget       = Math.floor(totalBudgetNum / parseInt(days));
+  const budgetPerActivity = Math.floor(totalBudgetNum / totalActivities);
+
   const prompt = `
 You are an expert travel planner. Create a detailed ${days}-day travel itinerary for ${destination}.
 
-Important:
+STRICT BUDGET RULES — YOU MUST FOLLOW ALL OF THESE WITHOUT EXCEPTION:
+- The total budget is EXACTLY ₹${totalBudgetNum}.
+- The SUM of ALL activity costs across ALL ${days} days MUST NOT exceed ₹${totalBudgetNum}.
+- Each day has 5 activities. Daily budget is approximately ₹${dailyBudget}.
+- Each individual activity cost should be around ₹${budgetPerActivity} (±20% variance allowed).
+- Never suggest a single activity that costs more than ₹${dailyBudget}.
+- The "estimated_budget" field in your response MUST be exactly "₹${totalBudgetNum}".
+- Do NOT suggest luxury or premium experiences if they exceed the per-activity budget.
+- Choose activities that are realistic and affordable within ₹${budgetPerActivity} per activity.
+- Interests: ${interests || "sightseeing, food, culture"}
+- Travel style: ${travel_style || "balanced"}
+
+ADDITIONAL RULES:
 - Every day must have different activities.
 - Avoid repeating the same activity names.
 - Make the plan realistic for ${destination}.
-- Keep the total plan suitable for budget ₹${budget || "flexible"}.
-- Interests: ${interests || "sightseeing, food, culture"}
-- Travel style: ${travel_style || "balanced"}
+
+Before finalizing your response, mentally sum up all activity costs and confirm the total is under ₹${totalBudgetNum}.
 
 Respond only in valid JSON with this exact structure:
 {
   "destination": "${destination}",
   "days": ${days},
-  "estimated_budget": "₹XXXX",
+  "estimated_budget": "₹${totalBudgetNum}",
   "itinerary": [
     {
       "day": 1,
@@ -39,7 +55,7 @@ Respond only in valid JSON with this exact structure:
           "time": "09:00 AM",
           "activity": "Activity name",
           "description": "Short description",
-          "cost": "₹XXX",
+          "cost": "₹${budgetPerActivity}",
           "duration": "2 hours"
         }
       ]
@@ -54,7 +70,7 @@ Respond only in valid JSON with this exact structure:
 
   try {
     const response = await axios.post(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
       {
         contents: [{ parts: [{ text: prompt }] }],
       },
@@ -64,9 +80,26 @@ Respond only in valid JSON with this exact structure:
       }
     );
 
-    const raw = response.data.candidates[0].content.parts[0].text;
+    const raw  = response.data.candidates[0].content.parts[0].text;
     const json = raw.replace(/```json|```/g, "").trim();
     const plan = JSON.parse(json);
+
+    // Safety check: if AI still returned wrong estimated_budget, force correct it
+    plan.estimated_budget = `₹${totalBudgetNum.toLocaleString()}`;
+
+    // Safety check: cap any single activity cost that exceeds daily budget
+    if (plan.itinerary && Array.isArray(plan.itinerary)) {
+      plan.itinerary.forEach((day) => {
+        if (day.activities && Array.isArray(day.activities)) {
+          day.activities.forEach((act) => {
+            const costNum = parseInt(String(act.cost).replace(/[₹,]/g, "")) || 0;
+            if (costNum > dailyBudget) {
+              act.cost = `₹${budgetPerActivity}`;
+            }
+          });
+        }
+      });
+    }
 
     return res.status(200).json(plan);
   } catch (err) {
@@ -76,7 +109,11 @@ Respond only in valid JSON with this exact structure:
 };
 
 const getFallbackPlan = (destination, days, budget, interests, travel_style) => {
-  const totalDays = Math.min(parseInt(days), 50);
+  const totalDays         = Math.min(parseInt(days), 50);
+  const totalBudgetNum    = budget ? parseInt(budget) : totalDays * 2500;
+  const totalActivities   = totalDays * 5;
+  const budgetPerActivity = Math.floor(totalBudgetNum / totalActivities);
+  const variance          = Math.floor(budgetPerActivity * 0.2);
 
   const activityPool = [
     "City Sightseeing Tour",
@@ -178,7 +215,7 @@ const getFallbackPlan = (destination, days, budget, interests, travel_style) => 
     "Traditional Performance",
     "Outdoor Picnic",
     "Island Beach Day",
-    "Photography Master Walk"
+    "Photography Master Walk",
   ];
 
   const dayThemes = [
@@ -231,7 +268,7 @@ const getFallbackPlan = (destination, days, budget, interests, travel_style) => 
     "Scenic Walk and Farewell",
     "Premium Experience Day",
     "Local Immersion Day",
-    "Departure and Light Exploration"
+    "Departure and Light Exploration",
   ];
 
   const timeSlots = ["08:00 AM", "10:30 AM", "01:30 PM", "04:30 PM", "07:30 PM"];
@@ -251,33 +288,32 @@ const getFallbackPlan = (destination, days, budget, interests, travel_style) => 
       usedIndexes.push(activityIndex);
 
       const activityName = activityPool[activityIndex];
-      const cost = 300 + ((i * 137 + index * 211) % 2500);
-      const duration = durations[(i + index) % durations.length];
+
+      // Cost derived from actual budget with ±20% variance — never exceeds budget
+      const seed         = (i * 137 + index * 211) % (variance * 2 + 1);
+      const cost         = Math.max(50, budgetPerActivity - variance + seed);
+      const duration     = durations[(i + index) % durations.length];
 
       return {
         time,
-        activity: `${activityName} in ${destination}`,
+        activity:    `${activityName} in ${destination}`,
         description: `Enjoy a unique ${activityName.toLowerCase()} experience based on your interests: ${interests || "sightseeing, food and culture"}.`,
-        cost: `₹${cost}`,
-        duration
+        cost:        `₹${cost}`,
+        duration,
       };
     });
 
     itinerary.push({
-      day: i,
-      title: `Day ${i} — ${dayThemes[(i - 1) % dayThemes.length]} in ${destination}`,
-      activities
+      day:        i,
+      title:      `Day ${i} — ${dayThemes[(i - 1) % dayThemes.length]} in ${destination}`,
+      activities,
     });
   }
 
-  const estimated = budget
-    ? `₹${budget}`
-    : `₹${(totalDays * 4200).toLocaleString()}`;
-
   return {
     destination,
-    days: totalDays,
-    estimated_budget: estimated,
+    days:             totalDays,
+    estimated_budget: `₹${totalBudgetNum.toLocaleString()}`,
     itinerary,
     packing_list: [
       "Valid ID / Passport",
@@ -294,7 +330,7 @@ const getFallbackPlan = (destination, days, budget, interests, travel_style) => 
       "Small backpack",
       "Toiletries",
       "Emergency cash",
-      "Offline maps downloaded"
+      "Offline maps downloaded",
     ],
     travel_tips: [
       `Book popular attractions in ${destination} in advance.`,
@@ -303,7 +339,7 @@ const getFallbackPlan = (destination, days, budget, interests, travel_style) => 
       "Track your daily spending to stay within budget.",
       "Respect local customs, dress codes and public rules.",
       "Keep emergency contact numbers saved.",
-      "Start busy sightseeing days early to avoid crowds."
+      "Start busy sightseeing days early to avoid crowds.",
     ],
     best_time_to_visit: "October to March",
     local_cuisine: [
@@ -311,8 +347,8 @@ const getFallbackPlan = (destination, days, budget, interests, travel_style) => 
       "Traditional main course",
       "Regional dessert",
       "Famous local beverage",
-      "Popular breakfast dish"
-    ]
+      "Popular breakfast dish",
+    ],
   };
 };
 

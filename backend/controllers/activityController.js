@@ -1,4 +1,4 @@
-const db = require("../config/db");
+const Activity = require("../models/Activity");
 
 const createActivity = async (req, res) => {
   const { stop_id, name, type, cost, duration, activity_date, start_time, notes } = req.body;
@@ -8,24 +8,18 @@ const createActivity = async (req, res) => {
   }
 
   try {
-    const [result] = await db.query(
-      `INSERT INTO activities (stop_id, name, type, cost, duration, activity_date, start_time, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        stop_id,
-        name,
-        type || "activities",
-        cost || 0,
-        duration || null,
-        activity_date || null,
-        start_time || null,
-        notes || null,
-      ]
-    );
+    const activity = await Activity.create({
+      stop_id,
+      name,
+      type:          type          || "activities",
+      cost:          cost          || 0,
+      duration:      duration      || null,
+      activity_date: activity_date || null,
+      start_time:    start_time    || null,
+      notes:         notes         || null,
+    });
 
-    const [activity] = await db.query("SELECT * FROM activities WHERE id = ?", [result.insertId]);
-
-    return res.status(201).json({ message: "Activity added.", activity: activity[0] });
+    return res.status(201).json({ message: "Activity added.", activity });
   } catch (err) {
     console.error("Create activity error:", err);
     return res.status(500).json({ message: "Server error." });
@@ -36,10 +30,9 @@ const getActivitiesByStop = async (req, res) => {
   const { stopId } = req.params;
 
   try {
-    const [activities] = await db.query(
-      "SELECT * FROM activities WHERE stop_id = ? ORDER BY activity_date, start_time",
-      [stopId]
-    );
+    const activities = await Activity.find({ stop_id: stopId })
+      .sort({ activity_date: 1, start_time: 1 })
+      .lean();
 
     return res.status(200).json({ activities });
   } catch (err) {
@@ -52,7 +45,7 @@ const deleteActivity = async (req, res) => {
   const { id } = req.params;
 
   try {
-    await db.query("DELETE FROM activities WHERE id = ?", [id]);
+    await Activity.findByIdAndDelete(id);
     return res.status(200).json({ message: "Activity deleted." });
   } catch (err) {
     console.error("Delete activity error:", err);

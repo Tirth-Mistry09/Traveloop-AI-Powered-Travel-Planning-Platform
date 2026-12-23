@@ -1,4 +1,4 @@
-const db = require("../config/db");
+const Stop = require("../models/Stop");
 
 const createStop = async (req, res) => {
   const { trip_id, city, country, arrival_date, leave_date, order_index, notes } = req.body;
@@ -8,15 +8,17 @@ const createStop = async (req, res) => {
   }
 
   try {
-    const [result] = await db.query(
-      `INSERT INTO stops (trip_id, city, country, arrival_date, leave_date, order_index, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [trip_id, city, country, arrival_date || null, leave_date || null, order_index || 0, notes || null]
-    );
+    const stop = await Stop.create({
+      trip_id,
+      city,
+      country,
+      arrival_date: arrival_date || null,
+      leave_date:   leave_date   || null,
+      order_index:  order_index  || 0,
+      notes:        notes        || null,
+    });
 
-    const [stop] = await db.query("SELECT * FROM stops WHERE id = ?", [result.insertId]);
-
-    return res.status(201).json({ message: "Stop added.", stop: stop[0] });
+    return res.status(201).json({ message: "Stop added.", stop });
   } catch (err) {
     console.error("Create stop error:", err);
     return res.status(500).json({ message: "Server error." });
@@ -27,11 +29,7 @@ const getStopsByTrip = async (req, res) => {
   const { tripId } = req.params;
 
   try {
-    const [stops] = await db.query(
-      "SELECT * FROM stops WHERE trip_id = ? ORDER BY order_index ASC",
-      [tripId]
-    );
-
+    const stops = await Stop.find({ trip_id: tripId }).sort({ order_index: 1 }).lean();
     return res.status(200).json({ stops });
   } catch (err) {
     console.error("Get stops error:", err);
@@ -43,7 +41,7 @@ const deleteStop = async (req, res) => {
   const { id } = req.params;
 
   try {
-    await db.query("DELETE FROM stops WHERE id = ?", [id]);
+    await Stop.findByIdAndDelete(id);
     return res.status(200).json({ message: "Stop deleted." });
   } catch (err) {
     console.error("Delete stop error:", err);

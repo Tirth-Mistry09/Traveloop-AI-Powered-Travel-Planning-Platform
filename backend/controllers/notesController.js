@@ -1,4 +1,4 @@
-const db = require("../config/db");
+const Note = require("../models/Note");
 
 const createNote = async (req, res) => {
   const { trip_id, title, content } = req.body;
@@ -8,14 +8,13 @@ const createNote = async (req, res) => {
   }
 
   try {
-    const [result] = await db.query(
-      "INSERT INTO notes (trip_id, title, content) VALUES (?, ?, ?)",
-      [trip_id, title || "Untitled Note", content]
-    );
+    const note = await Note.create({
+      trip_id,
+      title:   title || "Untitled Note",
+      content,
+    });
 
-    const [note] = await db.query("SELECT * FROM notes WHERE id = ?", [result.insertId]);
-
-    return res.status(201).json({ message: "Note created.", note: note[0] });
+    return res.status(201).json({ message: "Note created.", note });
   } catch (err) {
     console.error("Create note error:", err);
     return res.status(500).json({ message: "Server error." });
@@ -26,10 +25,9 @@ const getNotesByTrip = async (req, res) => {
   const { tripId } = req.params;
 
   try {
-    const [notes] = await db.query(
-      "SELECT * FROM notes WHERE trip_id = ? ORDER BY created_at DESC",
-      [tripId]
-    );
+    const notes = await Note.find({ trip_id: tripId })
+      .sort({ createdAt: -1 })
+      .lean();
 
     return res.status(200).json({ notes });
   } catch (err) {
@@ -43,14 +41,13 @@ const updateNote = async (req, res) => {
   const { title, content } = req.body;
 
   try {
-    await db.query(
-      "UPDATE notes SET title = ?, content = ? WHERE id = ?",
-      [title, content, id]
-    );
+    const updated = await Note.findByIdAndUpdate(
+      id,
+      { title, content },
+      { new: true, runValidators: true }
+    ).lean();
 
-    const [updated] = await db.query("SELECT * FROM notes WHERE id = ?", [id]);
-
-    return res.status(200).json({ message: "Note updated.", note: updated[0] });
+    return res.status(200).json({ message: "Note updated.", note: updated });
   } catch (err) {
     console.error("Update note error:", err);
     return res.status(500).json({ message: "Server error." });
@@ -61,7 +58,7 @@ const deleteNote = async (req, res) => {
   const { id } = req.params;
 
   try {
-    await db.query("DELETE FROM notes WHERE id = ?", [id]);
+    await Note.findByIdAndDelete(id);
     return res.status(200).json({ message: "Note deleted." });
   } catch (err) {
     console.error("Delete note error:", err);
