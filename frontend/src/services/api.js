@@ -1,7 +1,7 @@
 import axios from "axios";
 
 const API = axios.create({
-  baseURL: "http://localhost:5001/api",
+baseURL: "https://traveloop-ai-powered-travel-planning.onrender.com/api",
 });
 
 // Attach JWT to every request
